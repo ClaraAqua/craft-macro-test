@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>製作マクロ お試し版</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0a0e1a; --panel: #121829; --field: #1a2136; --border: #2a3350;
+      --text: #eef0f8; --text-2: #b8bfd4; --accent: #8b9cff; --on-accent: #0a0e1a; --ng: #fb7185; --ok: #4ade80;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        color-scheme: light;
+        --bg: #f4f6fc; --panel: #fff; --field: #fff; --border: #ccd3e4;
+        --text: #111827; --text-2: #3f4856; --accent: #4656e0; --on-accent: #fff; --ng: #be123c; --ok: #15803d;
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.7 "BIZ UDPGothic", "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif; }
+    main { max-width: 720px; margin: 0 auto; padding: 24px 16px 64px; }
+    h1 { font-size: 24px; margin: 0 0 4px; }
+    h2 { font-size: 18px; margin: 0 0 12px; }
+    p { margin: 0 0 12px; }
+    .sub { color: var(--text-2); font-size: 14px; }
+    section { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 18px; margin-top: 16px; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
+    label { display: block; font-size: 14px; color: var(--text-2); }
+    input[type=number], select { width: 100%; margin-top: 4px; padding: 10px; font: inherit; color: var(--text); background: var(--field); border: 1px solid var(--border); border-radius: 10px; }
+    .check { display: flex; align-items: center; gap: 8px; margin: 14px 0; color: var(--text); }
+    .check input { width: 18px; height: 18px; }
+    .buttons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+    button { font: inherit; font-weight: 700; padding: 10px 18px; border-radius: 10px; border: 1px solid var(--border); background: var(--field); color: var(--text); cursor: pointer; }
+    button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+    button:disabled { opacity: .5; cursor: default; }
+    :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+    pre { margin: 0 0 8px; padding: 12px; background: var(--field); border: 1px solid var(--border); border-radius: 10px; overflow-x: auto; font: 14px/1.6 "BIZ UDGothic", Consolas, monospace; }
+    .ng { color: var(--ng); } .ok { color: var(--ok); }
+    a { color: var(--accent); }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>製作マクロ お試し版</h1>
+  <p class="sub">計算がどのくらいの速さで動くかを確かめるページです。入力した数値は、このブラウザの中だけで使います。</p>
+
+  <section>
+    <h2>あなたの数値</h2>
+    <p class="sub">食事・薬を使うときは、使ったあとの数値を入れてください。最初に入っているのは仮の数値です。</p>
+    <div class="stats">
+      <label>作業精度<input type="number" id="craftsmanship" min="1" max="9999" value="5700" inputmode="numeric"></label>
+      <label>加工精度<input type="number" id="control" min="1" max="9999" value="5400" inputmode="numeric"></label>
+      <label>CP<input type="number" id="cp" min="1" max="999" value="650" inputmode="numeric"></label>
+      <label>レベル<input type="number" id="level" min="1" max="100" value="100" inputmode="numeric"></label>
+    </div>
+    <label class="check"><input type="checkbox" id="manipulation" checked>マニピュレーションを習得している</label>
+    <label>作りたい物<select id="recipe"></select></label>
+    <div class="buttons">
+      <button type="button" class="main" id="run">マクロを作る</button>
+      <button type="button" id="bench">4件まとめて速さを測る</button>
+      <button type="button" id="stop" disabled>やめる</button>
+    </div>
+  </section>
+
+  <section id="statusBox" hidden>
+    <p id="status" role="status" style="margin:0"></p>
+  </section>
+
+  <section id="resultBox" hidden>
+    <h2 id="resultTitle"></h2>
+    <p id="resultInfo"></p>
+    <div id="macros"></div>
+  </section>
+
+  <section id="benchBox" hidden>
+    <h2>速さの結果</h2>
+    <p class="sub">コピーして送ってください。端末の種類が分かる情報（ブラウザ名など）も入っています。</p>
+    <pre id="benchText"></pre>
+    <button type="button" id="benchCopy">結果をコピー</button>
+  </section>
+
+  <p class="sub" style="margin-top:24px">計算には <a href="https://github.com/KonaeAkira/raphael-rs">Raphael</a>（<a href="LICENSE-raphael.txt">Apache License 2.0</a>）を使っています。<br>© SQUARE ENIX</p>
+</main>
+
+<script type="module">
+  import { RECIPES } from "./recipes.mjs";
+  import { toMacros } from "./solver.mjs";
+
+  const LIMIT_SECONDS = 180; // 速さを測るとき、1件をここで打ち切る
+  const $ = id => document.getElementById(id);
+  const FIELDS = ["craftsmanship", "control", "cp", "level"];
+  const KEY = "craftMacroTest.stats";
+  let cancel = null; // 計算中だけ、やめるための関数が入る
+
+  RECIPES.forEach((r, i) => $("recipe").add(new Option(r.name + (r.stars ? " " + "★".repeat(r.stars) : ""), i)));
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY) || "{}");
+    FIELDS.forEach(f => { if (saved[f]) $(f).value = saved[f]; });
+    if (saved.manipulation === false) $("manipulation").checked = false;
+  } catch { /* 保存できない設定のブラウザでは、毎回入力してもらう */ }
+
+  function readStats() {
+    const s = { manipulation: $("manipulation").checked };
+    for (const f of FIELDS) {
+      if (!$(f).reportValidity() || !$(f).value) { $(f).focus(); return null; }
+      s[f] = Number($(f).value);
+    }
+    try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* 同上 */ }
+    return s;
+  }
+
+  function solve(stats, recipe, limit) {
+    return new Promise(resolve => {
+      const worker = new Worker("./worker.mjs", { type: "module" });
+      const started = performance.now();
+      const elapsed = () => (performance.now() - started) / 1000;
+      let best = null;
+      const show = () => {
+        $("status").textContent = `「${recipe.name}」を計算中… ${elapsed().toFixed(0)}秒` + (best ? "（仮の答えあり。もっと良い手順を探しています）" : "");
+        if (limit && elapsed() > limit) finish({ status: "timeout", seconds: elapsed(), best });
+      };
+      const timer = setInterval(show, 250);
+      const finish = result => {
+        clearInterval(timer);
+        worker.terminate(); // 使ったメモリを返す
+        cancel = null;
+        resolve(result);
+      };
+      cancel = () => finish({ status: "cancelled", seconds: elapsed(), best });
+      worker.onmessage = e => {
+        if (e.data.type === "solution" && e.data.solution.status === "ok") best = e.data.solution;
+        if (e.data.type === "done") finish(e.data.result);
+      };
+      worker.onerror = e => finish({ status: "error", message: e.message || "計算を始められませんでした", seconds: elapsed() });
+      worker.postMessage({ ...recipe, ...stats, manipulation: stats.manipulation ? 1 : 0 });
+      show();
+    });
+  }
+
+  function busy(on) {
+    $("run").disabled = $("bench").disabled = on;
+    $("stop").disabled = !on;
+    $("statusBox").hidden = false;
+  }
+
+  const lacks = (s, r) => s.craftsmanship < r.needCraft || s.control < r.needControl;
+
+  async function copy(text, button) {
+    const label = button.textContent;
+    try { await navigator.clipboard.writeText(text); button.textContent = "コピーしました"; }
+    catch { button.textContent = "コピーできませんでした。長押しで選んでください"; }
+    setTimeout(() => { button.textContent = label; }, 2000);
+  }
+
+  function showResult(recipe, r) {
+    const answer = r.status === "ok" ? r : r.best;
+    $("resultBox").hidden = false;
+    $("resultTitle").textContent = recipe.name;
+    $("macros").replaceChildren();
+    const info = $("resultInfo");
+    info.className = "";
+    if (!answer) {
+      info.className = "ng";
+      info.textContent = r.status === "no_solution" ? "この数値では、完成できる手順がありませんでした。"
+        : r.status === "cancelled" ? "途中でやめました。"
+        : "計算できませんでした：" + r.message;
+      return;
+    }
+    const percent = Math.min(100, Math.floor(answer.quality / recipe.maxQuality * 100));
+    info.className = percent === 100 ? "ok" : "";
+    info.textContent = (r.status === "ok" ? "" : "【途中でやめたときの仮の答え】")
+      + `品質 ${Math.min(answer.quality, recipe.maxQuality)} / ${recipe.maxQuality}（${percent}％）、${answer.actions.length}手、計算 ${r.seconds.toFixed(1)}秒`;
+    toMacros(answer.actions).forEach((text, i, all) => {
+      const pre = document.createElement("pre");
+      pre.textContent = text;
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = all.length > 1 ? `マクロ${i + 1}をコピー` : "マクロをコピー";
+      b.style.marginBottom = "16px";
+      b.onclick = () => copy(text, b);
+      $("macros").append(pre, b);
+    });
+  }
+
+  $("run").onclick = async () => {
+    const stats = readStats();
+    if (!stats) return;
+    const recipe = RECIPES[$("recipe").value];
+    if (lacks(stats, recipe)) {
+      $("statusBox").hidden = false;
+      $("status").textContent = `「${recipe.name}」を作るには、作業精度${recipe.needCraft}・加工精度${recipe.needControl}以上が必要です。`;
+      return;
+    }
+    busy(true);
+    $("resultBox").hidden = true;
+    const r = await solve(stats, recipe);
+    busy(false);
+    $("status").textContent = r.status === "cancelled" ? "やめました。" : "終わりました。";
+    showResult(recipe, r);
+  };
+
+  $("bench").onclick = async () => {
+    const stats = readStats();
+    if (!stats) return;
+    busy(true);
+    const lines = [`数値：${stats.craftsmanship} / ${stats.control} / CP${stats.cp} / Lv${stats.level}`];
+    let stopped = false;
+    for (const recipe of RECIPES) {
+      if (lacks(stats, recipe)) { lines.push(`${recipe.name}：数値が足りず対象外`); continue; }
+      const r = await solve(stats, recipe, LIMIT_SECONDS);
+      if (r.status === "cancelled") { stopped = true; break; }
+      const text = r.status === "ok"
+        ? `${r.seconds.toFixed(1)}秒、${r.memoryMB}MB、品質${Math.min(100, Math.floor(r.quality / recipe.maxQuality * 100))}％、${r.actions.length}手`
+        : r.status === "timeout" ? `${LIMIT_SECONDS}秒で打ち切り（仮の答え${r.best ? "あり" : "なし"}）`
+        : r.status === "no_solution" ? `完成できる手順なし（${r.seconds.toFixed(1)}秒）`
+        : "エラー：" + r.message;
+      lines.push(`${recipe.name}：${text}`);
+    }
+    lines.push("端末：" + navigator.userAgent);
+    busy(false);
+    $("status").textContent = stopped ? "やめました。" : "測り終わりました。";
+    $("benchBox").hidden = false;
+    $("benchText").textContent = lines.join("\n");
+  };
+
+  $("stop").onclick = () => { if (cancel) cancel(); };
+  $("benchCopy").onclick = () => copy($("benchText").textContent, $("benchCopy"));
+</script>
+</body>
+</html>
