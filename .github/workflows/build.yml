@@ -1,0 +1,64 @@
+name: 組み立てと公開
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: 計算のテスト
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --lib -- --nocapture
+
+  build:
+    name: ブラウザ用に組み立て
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
+      - name: 組み立て
+        env:
+          RUSTFLAGS: -C target-feature=+simd128 -C link-arg=-zstack-size=4194304
+        run: |
+          cargo build --release --lib --target wasm32-unknown-unknown
+          cp target/wasm32-unknown-unknown/release/craft_macro.wasm site/
+          ls -l site
+      - name: 動作確認（1件目。失敗したら公開しない）
+        run: timeout 300 node tools/check.mjs 0
+      - name: 残り3件の速さの目安（失敗しても公開は続ける）
+        run: |
+          for i in 1 2 3; do
+            (timeout 300 node tools/check.mjs $i > "/tmp/$i.txt" 2>&1 || echo "$i 番は終わりませんでした" >> "/tmp/$i.txt") &
+          done
+          wait
+          cat /tmp/1.txt /tmp/2.txt /tmp/3.txt
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    name: 公開
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5
